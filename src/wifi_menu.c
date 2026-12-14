@@ -122,6 +122,9 @@ int wifi_build(void *ctx, menu_row *rows, int max, const char **heading)
 		/* A new release of this port's plorpOS, from GitHub (plorpos-koo). */
 		ADD((menu_row){ "Check for update", w->connected ? NULL : "needs Wi-Fi", w->connected });
 #endif
+#ifdef PLATFORM_ROTATE
+		ADD((menu_row){ "Spotify", w->spotify ? "on" : "off", true });
+#endif
 		if (w->conn[0]) {
 			ADD(MENU_RULE);
 			ADD(MENU_NOTE(w->conn));

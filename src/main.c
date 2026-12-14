@@ -1352,10 +1352,18 @@ static bool is_muse(const system_cfg *s)
  * each, never a db read. db: "tile.<TAG>", 0 hidden, unset shown. */
 static void tile_key(char *k, size_t n, const char *tag) { snprintf(k, n, "tile.%s", tag); }
 
+static bool spotify_card(const system_cfg *s)
+{
+	return !strcmp(s->tag, "SPOTIFY");
+}
+
 static bool tile_shown(const char *tag)
 {
 	char k[24];
 
+#ifdef PLATFORM_ROTATE
+	if (!strcmp(tag, "SPOTIFY")) return db_get_int(db_dev(), "spotify_shelf", 0) != 0;
+#endif
 	tile_key(k, sizeof k, tag);
 	return db_get_int(db_dev(), k, 1) != 0;
 }
@@ -6109,7 +6117,7 @@ static void draw_systems(app *a)
 
 	/* Art that does not name itself gets named here, in the gap between the
 	 * card and the count, which is where the classic cards carry it. */
-	if (!CARD_SETS[g_cards].labeled) {
+	if (!CARD_SETS[g_cards].labeled || spotify_card(label)) {
 		char nfit[192];
 
 		ui_fit_text(ui_font(UI_F_TITLE), label->name, nfit, sizeof nfit,
@@ -6122,7 +6130,9 @@ static void draw_systems(app *a)
 		        ny, 0, ui_fade(UI_TEXT, label_a));
 	}
 
-	if (is_muse(label)) {
+	if (spotify_card(label)) {
+		snprintf(line, sizeof line, "Playlists, albums and liked songs");
+	} else if (is_muse(label)) {
 		/* Muse has albums and books rather than games, each counted, and a
 		 * kind the card has none of left out. */
 		int albums = ml_count(&g_muse, false), books = ml_count(&g_muse, true);
@@ -9658,6 +9668,17 @@ static menu_result ns_key(app *a, wifi_ui *w, int sel)
 	/* The switch. Saved on every change rather than on the way out: the way out
 	 * of a handheld is often the power button. */
 	/* Over The Hare, which moved here from the plorpOS menu (plorpos-z0d.1). */
+
+#ifdef PLATFORM_ROTATE
+	if (sel == NS_ROW_SPOTIFY) {
+		db_set_int(db_dev(), "spotify_shelf", !w->spotify);
+		w->spotify = tile_shown("SPOTIFY");
+		tiles_mark(a);
+		sys_cursor_show(a);
+		cf_reset(&a->cf_sys, sys_shown_at(a, a->sys_cursor));
+		return MENU_STAY;
+	}
+#endif
 	if (sel == NS_ROW_XFER) { xfer_screen(a); return MENU_STAY; }
 #if OTA_ROWS
 	if (sel == NS_ROW_OTA) { ota_screen(a); return MENU_STAY; }
@@ -9782,6 +9803,9 @@ static menu_result wifi_key(app *a, void *ctx, in_button key, int sel)
 static void net_screen(app *a)
 {
 	wifi_ui w = { .services = true };
+#ifdef PLATFORM_ROTATE
+	w.spotify = tile_shown("SPOTIFY");
+#endif
 	int i;
 
 	for (i = 0; i < WIFI_SVC_ROWS; i++) w.svc[i] = wifi_svc_on((wifi_svc)i);
@@ -15227,7 +15251,7 @@ static void tiles_screen(app *a)
 			const system_cfg *s = &a->sys.systems[i];
 			int kind = is_ports(s) ? 0 : is_muse(s) ? 1 : 2;
 
-			if (kind != pass || !strcmp(s->tag, "FAV")) continue;
+			if (kind != pass || !strcmp(s->tag, "FAV") || spotify_card(s)) continue;
 			tp.sys[tp.n] = i;
 			tp.name[tp.n] = s->name;
 			tp.on[tp.n++] = !s->hidden;
@@ -26072,6 +26096,19 @@ static void launch_one(app *a)
 static void enter_system(app *a)
 {
 	sysview *v = &a->view[a->sys_cursor];
+#ifdef PLATFORM_ROTATE
+	if (spotify_card(&a->sys.systems[a->sys_cursor])) {
+		char *argv[] = { "/bin/bash", "/root/rg-spotify/Spotify.sh", NULL };
+		if (!tile_shown("SPOTIFY")) return;
+		if (access(argv[1], R_OK) != 0)
+			note_panel(a, "Spotify", (menu_row[]){ MENU_NOTE("Run Spotify Setup on your computer.") }, 1);
+		else {
+			run_alone(a, argv, NULL, NULL);
+			if (plat_run_power_pressed()) power_off(a);
+		}
+		return;
+	}
+#endif
 	/* Muse too: its cards are albums, and opening one is the games shelf's
 	 * own A - see update_games. */
 	if (v->list.count == 0) return;
@@ -26607,6 +26644,7 @@ static void order_systems(app *a)
 	int lo = fav_shelf_present(a) ? 1 : 0, hi = a->sys.count, i, j;
 
 	if (hi > 0 && is_muse(&a->sys.systems[hi - 1])) hi--;
+	if (hi > 0 && spotify_card(&a->sys.systems[hi - 1])) hi--;
 	for (i = lo + 1; i < hi; i++)
 		for (j = i; j > lo && cfg_order_cmp(&a->sys.systems[j - 1],
 		                                    &a->sys.systems[j], g_order) > 0; j--)
@@ -27324,6 +27362,23 @@ static void scan_all(app *a, bool bg)
 	t_rest = SDL_GetTicks();
 	hide_empty_systems(a);
 	build_favorites_shelf(a);
+#ifdef PLATFORM_ROTATE
+	/* A fixed slot keeps Muse last and lets Network Services toggle visibility
+	 * without rescanning games or reindexing the music library. */
+	if (a->sys.count + 1 < CFG_MAX_SYSTEMS) {
+		int k = a->sys.count++;
+		system_cfg *card = &a->sys.systems[k];
+		memset(card, 0, sizeof *card);
+		strcpy(card->name, "Spotify");
+		strcpy(card->tag, "SPOTIFY");
+		strcpy(card->card, "SPOTIFY.png");
+		card->accent = 0x5289FFu;
+		card->hidden = !tile_shown(card->tag);
+		memset(&a->view[k], 0, sizeof a->view[k]);
+		a->sys_tex[k] = NULL;
+		a->sys_w[k] = a->sys_h[k] = a->sys_cb[k] = 0;
+	}
+#endif
 	build_muse_shelf(a, bg);
 	fprintf(stderr, "scan: time: lib_scan %u ms, titles %u ms, splore+ports %u ms, shelves %u ms, total %u ms\n",
 	        t_lib, t_titles, t_adds, (unsigned)(SDL_GetTicks() - t_rest), (unsigned)(SDL_GetTicks() - t0));

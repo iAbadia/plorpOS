@@ -26,6 +26,9 @@ typedef struct {
 	bool     connected;  /* associated with an address: Over The Hare can run */
 	char     conn[WIFI_SSID_MAX + 72]; /* "<ssid> · <ip>" while connected, else empty */
 	char     st_ui[72];  /* Syncthing's web UI, "<ip>:8384", while connected */
+#ifdef PLATFORM_ROTATE
+	bool     spotify;
+#endif
 	bool     services;   /* Network Services' screen, not Wi-Fi's (plorpos-eiz) */
 	int      ts;         /* ts_state, asked once a second where TS_ROWS (plorpos-8ns) */
 	char     ts_ip[48];  /* the device's tailnet address while TS_RUNNING */
@@ -43,7 +46,12 @@ enum {
 	NS_ROW_TS = NS_ROW_ST + SYNC_ROWS,
 	NS_ROW_XFER = NS_ROW_TS + TS_ROWS,
 	NS_ROW_OTA,                 /* Check for update, where OTA_ROWS (plorpos-koo) */
+#ifdef PLATFORM_ROTATE
+	NS_ROW_SPOTIFY = NS_ROW_OTA + OTA_ROWS,
+	NS_ROWS
+#else
 	NS_ROWS = NS_ROW_OTA + OTA_ROWS
+#endif
 };
 
 /* Signal as a word. dBm is the honest number and it is also jargon; the list is
